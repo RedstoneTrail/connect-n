@@ -1,5 +1,8 @@
 const help_message =
     \\-n, --number   <usize> Number of connections needed to win
+    \\    --width    <usize> Width of the grid (defaults to 3x connection size)
+    \\    --height   <usize> Height of the grid (defaults to 2x connection size)
+    \\
     \\-h, --help             Print this help, then exit.
 ;
 
@@ -9,18 +12,22 @@ const escapes = blk: {
     if (builtin.os.tag == .windows) {
         break :blk .{
             .red = "",
+            .red_win = "",
             .yellow = "",
+            .yellow_win = "",
             .empty = "",
             .reset = "",
             .clear = "",
         };
     } else {
         break :blk .{
-            .red = "\x1b[30;41;1m",
-            .yellow = "\x1b[30;103;1m",
-            .empty = "\x1b[40;1m",
+            .red = "\x1b[30;41m",
+            .red_win = "\x1b[30;41;1m",
+            .yellow = "\x1b[30;103m",
+            .yellow_win = "\x1b[30;103;1m",
+            .empty = "\x1b[40m",
             .reset = "\x1b[0m",
-            .clear = "\x1b[2J",
+            .clear = "\x1b[2J\x1b[H",
         };
     }
 };
@@ -28,14 +35,18 @@ const escapes = blk: {
 const coins = blk: {
     if (builtin.os.tag == .windows) {
         break :blk .{
-            .red = "R",
-            .yellow = "Y",
+            .red = "r",
+            .red_win = "R",
+            .yellow = "y",
+            .yellow_win = "Y",
             .empty = "_",
         };
     } else {
         break :blk .{
             .red = "R",
+            .red_win = "R",
             .yellow = "Y",
+            .yellow_win = "Y",
             .empty = "E",
         };
     }
@@ -57,6 +68,17 @@ pub fn checkGrid(grid: [][]State, connections: usize) State {
                 }
             }
             if (consecutive == connections) {
+                if (last_colour == State.RED) {
+                    for (0..connections) |inc| {
+                        grid[x][grid[0].len - y - 1 - inc] = State.RED_WIN;
+                    }
+                } else if (last_colour == State.YELLOW) {
+                    for (0..connections) |inc| {
+                        grid[x][grid[0].len - y - 1 - inc] = State.YELLOW_WIN;
+                    }
+                } else {
+                    unreachable;
+                }
                 return last_colour;
             }
         }
@@ -77,6 +99,17 @@ pub fn checkGrid(grid: [][]State, connections: usize) State {
                 }
             }
             if (consecutive == connections) {
+                if (last_colour == State.RED) {
+                    for (0..connections) |inc| {
+                        grid[x + inc][y] = State.RED_WIN;
+                    }
+                } else if (last_colour == State.YELLOW) {
+                    for (0..connections) |inc| {
+                        grid[x + inc][y] = State.YELLOW_WIN;
+                    }
+                } else {
+                    unreachable;
+                }
                 return last_colour;
             }
         }
@@ -97,10 +130,22 @@ pub fn checkGrid(grid: [][]State, connections: usize) State {
                 }
             }
             if (consecutive == connections) {
+                if (last_colour == State.RED) {
+                    for (0..connections) |inc| {
+                        grid[x + inc][grid[0].len - y - 1 - inc] = State.RED_WIN;
+                    }
+                } else if (last_colour == State.YELLOW) {
+                    for (0..connections) |inc| {
+                        grid[x + inc][grid[0].len - y - 1 - inc] = State.YELLOW_WIN;
+                    }
+                } else {
+                    unreachable;
+                }
                 return last_colour;
             }
         }
     }
+
     for (0..grid.len - connections + 1) |x| {
         for (0..grid[0].len - connections + 1) |y| {
             var last_colour = State.EMPTY;
@@ -115,6 +160,17 @@ pub fn checkGrid(grid: [][]State, connections: usize) State {
                 }
             }
             if (consecutive == connections) {
+                if (last_colour == State.RED) {
+                    for (0..connections) |inc| {
+                        grid[grid.len - x - inc - 1][grid[0].len - y - 1 - inc] = State.RED_WIN;
+                    }
+                } else if (last_colour == State.YELLOW) {
+                    for (0..connections) |inc| {
+                        grid[grid.len - x - inc - 1][grid[0].len - y - 1 - inc] = State.YELLOW_WIN;
+                    }
+                } else {
+                    unreachable;
+                }
                 return last_colour;
             }
         }
@@ -132,8 +188,12 @@ pub fn printState(grid: [][]State, stdout: *std.Io.Writer) !void {
         for (0..grid.len) |row| {
             if (grid[row][col] == State.RED) {
                 try stdout.print(" {s}{s}{s}  ", .{ escapes.red, coins.red, escapes.reset });
+            } else if (grid[row][col] == State.RED_WIN) {
+                try stdout.print(" {s}{s}{s}  ", .{ escapes.red_win, coins.red_win, escapes.reset });
             } else if (grid[row][col] == State.YELLOW) {
                 try stdout.print(" {s}{s}{s}  ", .{ escapes.yellow, coins.yellow, escapes.reset });
+            } else if (grid[row][col] == State.YELLOW_WIN) {
+                try stdout.print(" {s}{s}{s}  ", .{ escapes.yellow_win, coins.yellow_win, escapes.reset });
             } else {
                 try stdout.print(" {s}{s}{s}  ", .{ escapes.empty, coins.empty, escapes.reset });
             }
@@ -148,6 +208,8 @@ const State = enum {
     EMPTY,
     RED,
     YELLOW,
+    RED_WIN,
+    YELLOW_WIN,
 };
 
 pub fn main() !void {
@@ -166,6 +228,8 @@ pub fn main() !void {
     const parameters = comptime clap.parseParamsComptime(help_message);
 
     var connections: usize = undefined;
+    var width: usize = undefined;
+    var height: usize = undefined;
 
     {
         var diagnostic = clap.Diagnostic{};
@@ -188,13 +252,39 @@ pub fn main() !void {
             } else {
                 connections = 4;
             }
+
+            if (result.args.width) |width_input| {
+                if (width_input < connections) {
+                    try stdout.print("requested width  {} too small, setting to {}", .{ width_input, connections });
+                    try stdout.flush();
+                    _ = try stdin.takeDelimiterInclusive('\n');
+                    width = connections;
+                } else {
+                    width = width_input;
+                }
+            } else {
+                width = connections * 3;
+            }
+
+            if (result.args.height) |height_input| {
+                if (height_input < connections) {
+                    try stdout.print("requested height {} too small, setting to {}", .{ height_input, connections });
+                    try stdout.flush();
+                    _ = try stdin.takeDelimiterInclusive('\n');
+                    height = connections;
+                } else {
+                    height = height_input;
+                }
+            } else {
+                height = connections * 2;
+            }
         }
     }
 
-    const col_template = try allocator.alloc(State, connections * 2);
+    const col_template = try allocator.alloc(State, height);
     defer allocator.free(col_template);
 
-    const grid = try allocator.alloc([]State, connections * 3);
+    const grid = try allocator.alloc([]State, width);
     defer allocator.free(grid);
 
     for (0..grid.len) |idx| {
@@ -227,10 +317,6 @@ pub fn main() !void {
             }
             try stdout.flush();
 
-            // var input_buf: [1024]u8 = undefined;
-            // var w: std.io.Writer = .fixed(&input_buf);
-            // const input_len = try stdin.streamDelimiterLimit(&w, '\n', .unlimited);
-
             var input: []u8 = undefined;
             if (builtin.os.tag == .windows) {
                 const input_raw = try stdin.takeDelimiterExclusive('\n');
@@ -238,15 +324,6 @@ pub fn main() !void {
             } else {
                 input = try stdin.takeDelimiterExclusive('\n');
             }
-
-            // var input: []u8 = undefined;
-            // if (input_buf[input_len - 1] == '\r') {
-            //     input = input_buf[0 .. input_len - 1];
-            // } else {
-            //     input = input_buf[0..input_len];
-            // }
-
-            // _ = try stdin.takeDelimiterInclusive('\n');
 
             column = std.fmt.parseInt(usize, input, 10) catch 0;
 
@@ -279,17 +356,19 @@ pub fn main() !void {
             try printState(grid, stdout);
         }
         if (winner == State.RED) {
-            try stdout.print("{s}RED{s} wins!\n", .{ escapes.red, escapes.reset });
+            try stdout.print("{s}RED{s} wins!\n", .{ escapes.red_win, escapes.reset });
             break;
         } else if (winner == State.YELLOW) {
-            try stdout.print("{s}YELLOW{s} wins!\n", .{ escapes.yellow, escapes.reset });
+            try stdout.print("{s}YELLOW{s} wins!\n", .{ escapes.yellow_win, escapes.reset });
             break;
         }
 
         if (player == State.RED) {
             player = State.YELLOW;
-        } else {
+        } else if (player == State.YELLOW) {
             player = State.RED;
+        } else {
+            unreachable;
         }
     }
     try stdout.flush();
